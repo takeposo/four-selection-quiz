@@ -75,7 +75,7 @@ class QuizLoader {
    * @returns {Object|null} パースされたクイズオブジェクト
    */
   _parseRow(row, rowIndex, worksheet) {
-    const [id, question, option1, option2, option3, option4, correctAnswer, explanation, difficulty] = row;
+    const [id, question, option1, option2, option3, option4, correctAnswer, explanation, difficulty, genre] = row;
 
     // 必須フィールドの検証（難易度は空なら後でデフォルトを入れる）
     if (!id || !question || !option1 || !option2 || !option3 || !option4 || !correctAnswer) {
@@ -106,7 +106,8 @@ class QuizLoader {
       ],
       correctAnswer: correctNum,
       explanation: this._normalizeCellValue(explanation, worksheet, rowIndex, 7),
-      difficulty: difficultyVal
+      difficulty: difficultyVal,
+      genre: this._normalizeValue(genre)
     };
   }
 

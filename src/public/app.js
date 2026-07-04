@@ -3,6 +3,7 @@ let currentQuiz = null;
 let currentQuizData = null;
 let quizListMode = 'all';
 let quizListDifficulty = '易しい';
+let quizListGenre = '';
 let quizListPage = 0;
 let quizListItems = [];
 let selectedQuizId = null;
@@ -105,9 +106,97 @@ function showError(message) {
   showScreen('errorScreen');
 }
 
+function openGenreSelectionModal() {
+  loadGenresForSelection();
+  document.getElementById('genreSelectionModal').classList.remove('hidden');
+}
+
+function closeGenreSelectionModal() {
+  document.getElementById('genreSelectionModal').classList.add('hidden');
+}
+
+function onGenreSelectionChange() {
+  const select = document.getElementById('genreSelect');
+  document.getElementById('confirmGenreSelectBtn').disabled = !select.value;
+}
+
+async function loadGenresForSelection() {
+  const select = document.getElementById('genreSelect');
+  const confirmBtn = document.getElementById('confirmGenreSelectBtn');
+
+  select.innerHTML = '<option value="">読み込み中...</option>';
+  confirmBtn.disabled = true;
+
+  try {
+    const response = await fetchWithTimeout('/api/genres', {}, 8000);
+    const data = await response.json();
+
+    if (!data.success) {
+      select.innerHTML = '<option value="">取得できませんでした</option>';
+      return;
+    }
+
+    const genres = Array.isArray(data.genres) ? data.genres : [];
+    select.innerHTML = '';
+
+    if (!genres.length) {
+      select.innerHTML = '<option value="">ジャンルがありません</option>';
+      confirmBtn.disabled = true;
+      return;
+    }
+
+    genres.forEach(genre => {
+      const option = document.createElement('option');
+      option.value = genre;
+      option.textContent = genre;
+      select.appendChild(option);
+    });
+
+    select.value = genres[0];
+    confirmBtn.disabled = !select.value;
+  } catch (error) {
+    select.innerHTML = '<option value="">取得できませんでした</option>';
+  }
+}
+
+async function selectQuizByGenre() {
+  const genre = document.getElementById('genreSelect').value;
+  if (!genre) {
+    return;
+  }
+
+  try {
+    const response = await fetch('/api/quiz', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ genre })
+    });
+    const data = await response.json();
+
+    if (!data.success) {
+      showError(data.error || 'ジャンルのクイズ取得に失敗しました');
+      closeGenreSelectionModal();
+      return;
+    }
+
+    currentQuizData = data.quiz;
+    displayQuiz(data.quiz);
+    closeGenreSelectionModal();
+
+    const statsResponse = await fetch('/api/stats');
+    const statsData = await statsResponse.json();
+    await updateStats(statsData.stats);
+  } catch (error) {
+    showError(`エラーが発生しました: ${error.message}`);
+  }
+}
+
 function openQuizListModal() {
   quizListMode = document.getElementById('quizListModeSelect').value || 'all';
   quizListDifficulty = document.getElementById('quizListDifficultySelect').value || '易しい';
+  quizListGenre = document.getElementById('quizListGenreSelect').value || '';
   quizListPage = 0;
   selectedQuizId = null;
   document.getElementById('quizListModal').classList.remove('hidden');
@@ -134,9 +223,58 @@ function onQuizListDifficultyChange() {
   loadQuizListItems();
 }
 
+function onQuizListGenreChange() {
+  quizListGenre = document.getElementById('quizListGenreSelect').value || '';
+  quizListPage = 0;
+  selectedQuizId = null;
+  loadQuizListItems();
+}
+
 function setQuizListModeVisibility() {
   const difficultyField = document.getElementById('quizListDifficultyField');
+  const genreField = document.getElementById('quizListGenreField');
   difficultyField.classList.toggle('hidden', quizListMode !== 'difficulty');
+  genreField.classList.toggle('hidden', quizListMode !== 'genre');
+
+  if (quizListMode === 'genre') {
+    loadGenresForQuizList();
+  }
+}
+
+async function loadGenresForQuizList() {
+  const select = document.getElementById('quizListGenreSelect');
+  select.innerHTML = '<option value="">読み込み中...</option>';
+
+  try {
+    const response = await fetchWithTimeout('/api/genres', {}, 8000);
+    const data = await response.json();
+
+    if (!data.success) {
+      select.innerHTML = '<option value="">取得できませんでした</option>';
+      return;
+    }
+
+    const genres = Array.isArray(data.genres) ? data.genres : [];
+    select.innerHTML = '';
+
+    if (!genres.length) {
+      select.innerHTML = '<option value="">ジャンルがありません</option>';
+      return;
+    }
+
+    genres.forEach(genre => {
+      const option = document.createElement('option');
+      option.value = genre;
+      option.textContent = genre;
+      select.appendChild(option);
+    });
+
+    quizListGenre = select.value || genres[0];
+    select.value = quizListGenre;
+    loadQuizListItems();
+  } catch (error) {
+    select.innerHTML = '<option value="">取得できませんでした</option>';
+  }
 }
 
 async function loadQuizListItems() {
@@ -144,9 +282,13 @@ async function loadQuizListItems() {
   container.innerHTML = '<p>読み込み中...</p>';
 
   try {
-    const query = quizListMode === 'difficulty'
-      ? `?difficulty=${encodeURIComponent(quizListDifficulty)}`
-      : '';
+    let query = '';
+    if (quizListMode === 'difficulty') {
+      query = `?difficulty=${encodeURIComponent(quizListDifficulty)}`;
+    } else if (quizListMode === 'genre') {
+      query = `?genre=${encodeURIComponent(quizListGenre || '')}`;
+    }
+
     const response = await fetchWithTimeout(`/api/quizzes${query}`, {}, 8000);
     const data = await response.json();
 

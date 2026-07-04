@@ -138,3 +138,54 @@ test('custom formatted values are preserved using cell formatting', () => {
   assert.equal(quizzes[0].options[1], '¥1,234');
   assert.equal(quizzes[0].options[2], '7.5%');
 });
+
+test('quizzes can be selected by genre and excluded from remaining lists', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-manager-genre-'));
+  const excelPath = path.join(tmpDir, 'genre.xlsx');
+  const statePath = path.join(tmpDir, 'state.json');
+
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['id', 'question', 'option1', 'option2', 'option3', 'option4', 'correctAnswer', 'explanation', 'difficulty', 'genre'],
+    ['id', 'question', 'option1', 'option2', 'option3', 'option4', 'correctAnswer', 'explanation', 'difficulty', 'genre'],
+    ['q1', '問題1', 'A', 'B', 'C', 'D', '1', '解説1', '易しい', '歴史'],
+    ['q2', '問題2', 'A', 'B', 'C', 'D', '2', '解説2', '普通', '科学'],
+    ['q3', '問題3', 'A', 'B', 'C', 'D', '3', '解説3', '難しい', '歴史']
+  ]);
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Sheet1');
+  XLSX.writeFile(workbook, excelPath);
+
+  const manager = new QuizManager(excelPath, statePath);
+
+  assert.deepEqual(manager.getGenres(), ['歴史', '科学']);
+
+  const selected = manager.getQuizByGenre('歴史');
+  assert.ok(selected);
+  assert.equal(selected.genre, '歴史');
+  assert.equal(manager.getRemainingQuizzes().some(item => item.id === selected.id), false);
+  assert.equal(manager.getRemainingQuizzes().length, 2);
+  assert.equal(manager.getRemainingQuizzes('易しい').length, 0);
+  assert.equal(manager.getRemainingQuizzes('難しい').length, 1);
+});
+
+test('special genres are placed at the end of the genre list', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quiz-manager-genre-order-'));
+  const excelPath = path.join(tmpDir, 'genre-order.xlsx');
+  const statePath = path.join(tmpDir, 'state.json');
+
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['id', 'question', 'option1', 'option2', 'option3', 'option4', 'correctAnswer', 'explanation', 'difficulty', 'genre'],
+    ['id', 'question', 'option1', 'option2', 'option3', 'option4', 'correctAnswer', 'explanation', 'difficulty', 'genre'],
+    ['q1', '問題1', 'A', 'B', 'C', 'D', '1', '解説1', '易しい', '歴史'],
+    ['q2', '問題2', 'A', 'B', 'C', 'D', '2', '解説2', '普通', '未選択'],
+    ['q3', '問題3', 'A', 'B', 'C', 'D', '3', '解説3', '難しい', '科学'],
+    ['q4', '問題4', 'A', 'B', 'C', 'D', '4', '解説4', '普通', 'その他']
+  ]);
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Sheet1');
+  XLSX.writeFile(workbook, excelPath);
+
+  const manager = new QuizManager(excelPath, statePath);
+
+  assert.deepEqual(manager.getGenres(), ['歴史', '科学', '未選択', 'その他']);
+});

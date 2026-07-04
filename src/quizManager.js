@@ -23,12 +23,21 @@ class QuizManager {
       '難しい': []
     };
 
+    // ジャンル別にクイズをグループ化
+    this.quizzesByGenre = {};
+
     // 既に表示したクイズのIDを追跡
     this.shownQuizIds = new Set();
 
-    // クイズを難易度別に分類
+    // クイズを難易度別・ジャンル別に分類
     for (const quiz of allQuizzes) {
       this.quizzesByDifficulty[quiz.difficulty].push(quiz);
+
+      const genre = quiz.genre || '';
+      if (!this.quizzesByGenre[genre]) {
+        this.quizzesByGenre[genre] = [];
+      }
+      this.quizzesByGenre[genre].push(quiz);
     }
 
     // 各難易度でシャッフル
@@ -36,6 +45,11 @@ class QuizManager {
       this.quizzesByDifficulty[difficulty] = this._shuffle(
         this.quizzesByDifficulty[difficulty]
       );
+    }
+
+    // 各ジャンルでシャッフル
+    for (const genre in this.quizzesByGenre) {
+      this.quizzesByGenre[genre] = this._shuffle(this.quizzesByGenre[genre]);
     }
 
     // クイズの分類が終わった後で状態ファイルから復元する
@@ -63,12 +77,21 @@ class QuizManager {
   /**
    * 未表示のクイズ一覧を取得
    * @param {string|null} difficulty - 難易度（省略時は全件）
+   * @param {string|null} genre - ジャンル（省略時は全件）
    * @returns {Array} クイズオブジェクト配列
    */
-  getRemainingQuizzes(difficulty = null) {
-    const source = difficulty
-      ? this.quizzesByDifficulty[difficulty] || []
-      : Object.values(this.quizzesByDifficulty).flat();
+  getRemainingQuizzes(difficulty = null, genre = null) {
+    let source = [];
+
+    if (difficulty && genre) {
+      source = (this.quizzesByDifficulty[difficulty] || []).filter(quiz => quiz.genre === genre);
+    } else if (difficulty) {
+      source = this.quizzesByDifficulty[difficulty] || [];
+    } else if (genre) {
+      source = this.quizzesByGenre[genre] || [];
+    } else {
+      source = Object.values(this.quizzesByDifficulty).flat();
+    }
 
     return source
       .filter(quiz => !this.shownQuizIds.has(quiz.id))
@@ -76,7 +99,8 @@ class QuizManager {
         id: quiz.id,
         question: quiz.question,
         options: quiz.options,
-        difficulty: quiz.difficulty
+        difficulty: quiz.difficulty,
+        genre: quiz.genre
       }))
       .sort((a, b) => {
         const idA = Number(a.id);
@@ -109,6 +133,59 @@ class QuizManager {
     }
 
     return quiz;
+  }
+
+  /**
+   * 利用可能なジャンル一覧を取得
+   * @returns {Array<string>}
+   */
+  getGenres() {
+    const genres = Object.keys(this.quizzesByGenre).filter(genre => genre !== '');
+    const normalGenres = genres.filter(genre => genre !== '未選択' && genre !== 'その他');
+    const result = [...normalGenres];
+
+    if (genres.includes('未選択')) {
+      result.push('未選択');
+    }
+
+    if (genres.includes('その他')) {
+      result.push('その他');
+    }
+
+    return result;
+  }
+
+  /**
+   * 指定されたジャンルの次のクイズを取得
+   * @param {string} genre - ジャンル
+   * @returns {Object|null} クイズオブジェクトまたはnull
+   */
+  getQuizByGenre(genre) {
+    if (!genre) {
+      return null;
+    }
+
+    const source = this.quizzesByGenre[genre] || [];
+    for (const quiz of source) {
+      if (!this.shownQuizIds.has(quiz.id)) {
+        this.shownQuizIds.add(quiz.id);
+        try {
+          this._saveState();
+        } catch (e) {
+          console.warn('状態の保存に失敗しました:', e.message);
+        }
+
+        return {
+          id: quiz.id,
+          question: quiz.question,
+          options: quiz.options,
+          difficulty: quiz.difficulty,
+          genre: quiz.genre
+        };
+      }
+    }
+
+    return null;
   }
 
   /**

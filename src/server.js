@@ -45,6 +45,29 @@ app.get('/api/initialize', (req, res) => {
   }
 });
 
+// 利用可能なジャンル一覧を取得
+app.get('/api/genres', (req, res) => {
+  try {
+    if (!quizManager) {
+      return res.status(400).json({
+        success: false,
+        error: 'クイズマネージャーが初期化されていません'
+      });
+    }
+
+    res.json({
+      success: true,
+      genres: quizManager.getGenres()
+    });
+  } catch (error) {
+    console.error('ジャンル取得エラー:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message
+    });
+  }
+});
+
 // 難易度別のクイズ数を取得
 app.get('/api/stats', (req, res) => {
   if (!quizManager) {
@@ -71,7 +94,8 @@ app.get('/api/quizzes', (req, res) => {
     }
 
     const difficulty = req.query.difficulty || null;
-    const quizzes = quizManager.getRemainingQuizzes(difficulty);
+    const genre = req.query.genre || null;
+    const quizzes = quizManager.getRemainingQuizzes(difficulty, genre);
 
     res.json({
       success: true,
@@ -95,7 +119,7 @@ app.post('/api/quiz', (req, res) => {
         error: 'クイズマネージャーが初期化されていません'
       });
     }
-    const { difficulty, action, quizId } = req.body;
+    const { difficulty, genre, action, quizId } = req.body;
 
     // クライアントが正解を要求する場合の処理
     if (action === 'getAnswer') {
@@ -122,6 +146,22 @@ app.post('/api/quiz', (req, res) => {
       }
 
       return res.json({ success: true, quiz });
+    }
+
+    if (genre) {
+      const quiz = quizManager.getQuizByGenre(genre);
+
+      if (!quiz) {
+        return res.json({
+          success: false,
+          error: 'このジャンルのクイズがありません'
+        });
+      }
+
+      return res.json({
+        success: true,
+        quiz: quiz
+      });
     }
 
     // 通常のクイズ取得（難易度指定）
