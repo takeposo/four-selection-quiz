@@ -79,14 +79,14 @@ bun run build:mac        # bun-darwin-arm64 のみ（build:win / build:linux も
 - マトリクス: macos-arm64（`macos-latest`）、windows-x64、linux-x64 は各 OS のランナーでビルドし、起動確認（smoke test）まで行う。linux-arm64 は ubuntu 上でクロスビルドのみ
 - 各 OS のランナーを使う理由は、署名をその OS でしか行えないことと、署名後の実行ファイルを実際に起動して確認するため
 - 署名: Secrets（`MACOS_CERTIFICATE_P12` など。一覧は README）が登録されていれば Developer ID 署名と公証、Windows は Authenticode 署名を行う。未登録なら macOS は ad-hoc 署名、Windows は未署名で警告を出して続行する
-- 使用アクションは Node.js 24 で動く版に更新済み（checkout@v7, upload-artifact@v7, download-artifact@v8, setup-bun@v2）。v4 系は Node.js 20 で警告が出る
+- 使用アクションは Node.js 24 で動く版に更新済み（checkout@v7, upload-artifact@v7, download-artifact@v8, setup-bun@v2）。v4 系は Node.js 20 で警告が出ていた。更新後の実行で警告が消えたことを確認済み
 - Bun のバージョンは 1.4.5 に固定
 
 ## 現在の状況と未解決事項（2026-12-02 時点）
 
-- **macOS arm64 のジョブが失敗している**: 「The job was not acquired by Runner of type hosted even after multiple attempts」。ランナーが割り当てられず、約 15 分後にキャンセルされる。再実行しても同じだった。リポジトリは PUBLIC で Actions の設定も問題なく、他の OS のジョブは成功している。11 月中旬から他のリポジトリでも同じ報告が多数あり、GitHub 側で macOS ランナーが足りていないと判断した。**ユーザーの方針: ワークフローは変えず、割り当てが正常に戻るのを待つ**。代わりの案（Mac 版を Linux ランナーでクロスビルドする、`macos-15` に固定する）は提示済みだが採用していない
+- **macOS arm64 ランナーは割り当てが不安定**: 2026-12-01 に「The job was not acquired by Runner of type hosted even after multiple attempts」で 2 回失敗した（約 15 分待ってキャンセル）。同じ日のその後の実行（run 46685033981）では全ジョブ成功したが、macOS だけ約 5 分遅れて始まり、GitHub から「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times」の通知が出ていた。原因は GitHub 側の macOS ランナー不足で、ワークフローの問題ではない。失敗したら「Re-run failed jobs」で再実行する。**ユーザーの方針: ワークフローは変えない**（Mac 版を Linux ランナーでクロスビルドする案、`macos-15` に固定する案は提示済みだが採用していない）
 - 署名用の Secrets は未登録（Apple Developer ID・Windows のコード署名証明書とも無し）
-- 起動確認の状況: windows-x64 と linux-x64 は CI の起動確認に成功（2026-12-01 の実行）。macOS arm64 は手元の Mac でのみ確認済み。linux-arm64 は未確認（クロスビルドのみ）
+- 起動確認の状況: macos-arm64 / windows-x64 / linux-x64 は CI の起動確認に成功（2026-12-01 の実行）。linux-arm64 は未確認（クロスビルドのみ）
 - README の「必要なもの: Node.js v14 以上」は古い。`npm test` には Node 21 以上が必要
 
 ## 作業の決まりごと
