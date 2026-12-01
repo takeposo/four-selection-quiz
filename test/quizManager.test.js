@@ -164,8 +164,11 @@ test('quizzes can be selected by genre and excluded from remaining lists', () =>
   assert.equal(selected.genre, '歴史');
   assert.equal(manager.getRemainingQuizzes().some(item => item.id === selected.id), false);
   assert.equal(manager.getRemainingQuizzes().length, 2);
-  assert.equal(manager.getRemainingQuizzes('易しい').length, 0);
-  assert.equal(manager.getRemainingQuizzes('難しい').length, 1);
+  // ジャンル内はシャッフルされるため、q1(易しい) と q3(難しい) のどちらが選ばれるかは不定
+  assert.ok(['q1', 'q3'].includes(selected.id));
+  assert.equal(manager.getRemainingQuizzes('易しい').length, selected.difficulty === '易しい' ? 0 : 1);
+  assert.equal(manager.getRemainingQuizzes('難しい').length, selected.difficulty === '難しい' ? 0 : 1);
+  assert.equal(manager.getRemainingQuizzes(null, '歴史').length, 1);
 });
 
 test('special genres are placed at the end of the genre list', () => {

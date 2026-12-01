@@ -1,0 +1,178 @@
+name: Build standalone executables
+
+on:
+  push:
+    tags: ['v*']        # v1.0.0 などのタグを push すると Release まで作成
+  workflow_dispatch:    # Actions 画面から手動実行（成果物は Artifacts に保存）
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-latest
+            target: bun-darwin-arm64
+            smoke: true
+          - name: windows-x64
+            os: windows-latest
+            target: bun-windows-x64
+            smoke: true
+          - name: linux-x64
+            os: ubuntu-latest
+            target: bun-linux-x64
+            smoke: true
+          - name: linux-arm64
+            os: ubuntu-latest
+            target: bun-linux-arm64
+            smoke: false      # Raspberry Pi 等向け。x64 ランナー上でクロスビルドのみ
+
+    env:
+      EXE: four-selection-quiz${{ startsWith(matrix.target, 'bun-windows') && '.exe' || '' }}
+      PKG: four-selection-quiz-${{ matrix.name }}
+      # secrets は if: で直接参照できないため env 経由で「設定済みか」を判定する
+      HAS_MACOS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERTIFICATE_PFX != '' }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build
+        run: bun scripts/build-standalone.js ${{ matrix.target }}
+
+      - name: Prepare package folder
+        run: |
+          TARGET="${{ matrix.target }}"
+          SRC_DIR="dist/${TARGET#bun-}"   # bun-darwin-arm64 -> dist/darwin-arm64
+          mkdir -p "pkg/$PKG"
+          cp "$SRC_DIR/$EXE" "pkg/$PKG/"
+          cp packaging/README.txt sample-quizzes.xlsx "pkg/$PKG/"
+
+      # ---------- macOS: Developer ID 署名 ----------
+      - name: Sign (macOS, Developer ID)
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERT == 'true'
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          codesign --force --timestamp --options runtime \
+            --entitlements packaging/entitlements.plist \
+            --sign "$SIGN_IDENTITY" "pkg/$PKG/$EXE"
+          codesign --verify --verbose "pkg/$PKG/$EXE"
+
+      - name: Sign (macOS, ad-hoc fallback)
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERT != 'true'
+        run: |
+          echo "::warning::MACOS_CERTIFICATE_P12 が未設定のため ad-hoc 署名です。配布先では Gatekeeper の警告が出ます。"
+          codesign --force --sign - --entitlements packaging/entitlements.plist "pkg/$PKG/$EXE"
+
+      # ---------- Windows: Authenticode 署名 ----------
+      - name: Sign (Windows)
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        shell: pwsh
+        env:
+          CERT_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_PFX))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /f $pfx /p $env:CERT_PASSWORD /fd SHA256 `
+            /tr http://timestamp.digicert.com /td SHA256 "pkg/$env:PKG/$env:EXE"
+          & $signtool.FullName verify /pa "pkg/$env:PKG/$env:EXE"
+
+      - name: Sign (Windows, skipped)
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT != 'true'
+        run: echo "::warning::WINDOWS_CERTIFICATE_PFX が未設定のため未署名です。配布先では SmartScreen の警告が出ます。"
+
+      # ---------- 実機での起動確認（署名後のバイナリで行う） ----------
+      - name: Smoke test
+        if: matrix.smoke
+        run: |
+          APP_DIR="$RUNNER_TEMP/smoke"
+          mkdir -p "$APP_DIR"
+          cp "pkg/$PKG/$EXE" "$APP_DIR/"
+          cp sample-quizzes.xlsx "$APP_DIR/quizzes.xlsx"
+          cd "$RUNNER_TEMP"   # カレントディレクトリと無関係に実行ファイル横のデータを読むことを確認
+          NO_BROWSER=1 PORT=3399 "$APP_DIR/$EXE" > "$APP_DIR/log.txt" 2>&1 &
+          PID=$!
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3399/api/initialize -o "$APP_DIR/resp.json" && break
+            sleep 1
+          done
+          cat "$APP_DIR/log.txt"
+          cat "$APP_DIR/resp.json"
+          curl -sf http://localhost:3399/ | grep -q '<html'
+          grep -q '"success":true' "$APP_DIR/resp.json"
+          kill $PID || true
+
+      # ---------- zip 化 ----------
+      - name: Create zip
+        run: |
+          cd pkg
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "../$PKG.zip" "$PKG" > /dev/null
+          else
+            zip -r "../$PKG.zip" "$PKG"   # zip なら実行権限が保持される
+          fi
+
+      # ---------- macOS: 公証（notarization） ----------
+      - name: Notarize (macOS)
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERT == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcrun notarytool submit "$PKG.zip" \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" \
+            --wait
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PKG }}
+          path: ${{ env.PKG }}.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.zip \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

@@ -5,7 +5,12 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node src/server.js"
+    "dev": "node src/server.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "build": "bun scripts/build-standalone.js",
+    "build:mac": "bun scripts/build-standalone.js bun-darwin-arm64",
+    "build:win": "bun scripts/build-standalone.js bun-windows-x64",
+    "build:linux": "bun scripts/build-standalone.js bun-linux-x64 bun-linux-arm64"
   },
   "keywords": [
     "quiz",
